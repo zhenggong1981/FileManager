@@ -199,19 +199,21 @@ internal static class FileOperations
     }
 
     private const uint FO_DELETE = 0x0003;
-    private const ushort FOF_SILENT = 0x0004;
-    private const ushort FOF_NOCONFIRMATION = 0x0010;
-    private const ushort FOF_ALLOWUNDO = 0x0040;
-    private const ushort FOF_NOERRORUI = 0x0400;
+    private const uint FOF_SILENT = 0x0004;
+    private const uint FOF_NOCONFIRMATION = 0x0010;
+    private const uint FOF_ALLOWUNDO = 0x0040;
+    private const uint FOF_NOERRORUI = 0x0400;
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    // SHFILEOPSTRUCT 的 fFlags 是 32 位 FILEOP_FLAGS，不能声明成 ushort；
+    // 否则后续 BOOL/指针字段偏移错位，Shell 回写时会造成本机访问冲突。
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEOPSTRUCT
     {
         public IntPtr hwnd;
         public uint wFunc;
         public string pFrom;
         public string pTo;
-        public ushort fFlags;
+        public uint fFlags;
         [MarshalAs(UnmanagedType.Bool)]
         public bool fAnyOperationsAborted;
         public IntPtr hNameMappings;
