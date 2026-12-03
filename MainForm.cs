@@ -543,11 +543,6 @@ public partial class MainForm : Form
             string p = SelectedPath() ?? (_favoritesView ? null : _activeTab?.Path);
             if (!string.IsNullOrEmpty(p)) Clipboard.SetText(p);
         });
-        _contextMenu.Items.Add("用系统程序打开", null, (_, _) =>
-        {
-            string p = SelectedPath();
-            if (!string.IsNullOrEmpty(p)) OpenExternal(p);
-        });
         _contextMenu.Opening += (_, _) => UpdateContextMenuState();
         _files.ContextMenuStrip = _contextMenu;
     }
