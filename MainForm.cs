@@ -1767,8 +1767,8 @@ public partial class MainForm : Form
         }
         small ??= new Bitmap(large, new Size(16, 16));
         large ??= new Bitmap(small, new Size(32, 32));
-        Bitmap thumbnail = _thumbnailView && !isDir
-            ? SystemIcons.CreateImageThumbnail(path, 64)
+        Bitmap thumbnail = _thumbnailView
+            ? SystemIcons.CreateThumbnail(path, 64)
             : null;
         thumbnail ??= SystemIcons.CreateCenteredIcon(large, 64);
 
