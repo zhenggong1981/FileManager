@@ -154,6 +154,7 @@ public partial class MainForm : Form
         WireEvents();
         SetColumns(false);
         BuildContextMenu();
+        WireDragAndDrop();
 
         // 设计时不要读状态、不要枚举目录：设计器只需控件结构，
         // 这些运行时操作既无意义，还可能在 GDI+ 异常的环境里拖垮整个设计表面。
@@ -549,6 +550,176 @@ public partial class MainForm : Form
         });
         _contextMenu.Opening += (_, _) => UpdateContextMenuState();
         _files.ContextMenuStrip = _contextMenu;
+    }
+
+    /* ---------------- 拖放 ---------------- */
+
+    private int _dragOverFolderIndex = -1;
+
+    private void WireDragAndDrop()
+    {
+        _files.AllowDrop = true;
+        _tabList.AllowDrop = true;
+        _files.ItemDrag += FilesItemDrag;
+        _files.DragEnter += FilesDragEnter;
+        _files.DragOver += FilesDragOver;
+        _files.DragLeave += FilesDragLeave;
+        _files.DragDrop += FilesDragDrop;
+        _tabList.DragEnter += TabDragEnter;
+        _tabList.DragOver += TabDragOver;
+        _tabList.DragLeave += TabDragLeave;
+        _tabList.DragDrop += TabDragDrop;
+    }
+
+    private void FilesItemDrag(object sender, ItemDragEventArgs e)
+    {
+        var paths = SelectedPaths().Where(p => !FileOperations.IsRootPath(p)).ToArray();
+        if (paths.Length == 0) return;
+        var data = new DataObject(DataFormats.FileDrop, paths);
+        // 标准文件数据可被资源管理器和其它支持文件拖放的程序接收。
+        _files.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move);
+        ClearDragOverFolder();
+    }
+
+    private void TabDragEnter(object sender, DragEventArgs e)
+    {
+        if (!IsFileDrop(e) || _tabList.DropTargetTab is not TabInfo tab) return;
+        e.Effect = FileOperations.CanDropFilesOnDirectory(tab.Path, ReadDroppedPaths(e))
+            ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void TabDragOver(object sender, DragEventArgs e)
+    {
+        int index = _tabList.IndexFromPoint(_tabList.PointToClient(new Point(e.X, e.Y)));
+        _tabList.DropTargetIndex = index;
+        var tab = _tabList.DropTargetTab;
+        bool canDrop = IsFileDrop(e) && tab != null &&
+            FileOperations.CanDropFilesOnDirectory(tab.Path, ReadDroppedPaths(e));
+        e.Effect = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void TabDragLeave(object sender, EventArgs e)
+    {
+        _tabList.DropTargetIndex = -1;
+    }
+
+    private void TabDragDrop(object sender, DragEventArgs e)
+    {
+        var tab = _tabList.DropTargetTab;
+        _tabList.DropTargetIndex = -1;
+        if (tab == null || !IsFileDrop(e)) return;
+        var paths = ReadDroppedPaths(e);
+        if (FileOperations.CanDropFilesOnDirectory(tab.Path, paths)) DropFilesIntoDirectory(paths, tab.Path, tab.Id);
+    }
+
+    private void FilesDragEnter(object sender, DragEventArgs e)
+    {
+        UpdateFilesDropTarget(e);
+    }
+
+    private void FilesDragOver(object sender, DragEventArgs e)
+    {
+        UpdateFilesDropTarget(e);
+    }
+
+    private void UpdateFilesDropTarget(DragEventArgs e)
+    {
+        var target = GetFilesDropDirectory(e);
+        _dragOverFolderIndex = GetDropFolderIndex(e);
+        _files.Invalidate();
+        e.Effect = target.CanDrop && IsFileDrop(e) &&
+            FileOperations.CanDropFilesOnDirectory(target.Path, ReadDroppedPaths(e))
+            ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void FilesDragLeave(object sender, EventArgs e)
+    {
+        ClearDragOverFolder();
+    }
+
+    private void FilesDragDrop(object sender, DragEventArgs e)
+    {
+        var target = GetFilesDropDirectory(e);
+        ClearDragOverFolder();
+        if (!target.CanDrop || !IsFileDrop(e)) return;
+        var paths = ReadDroppedPaths(e);
+        if (FileOperations.CanDropFilesOnDirectory(target.Path, paths)) DropFilesIntoDirectory(paths, target.Path, _activeTab?.Id);
+    }
+
+    private (bool CanDrop, string Path) GetFilesDropDirectory(DragEventArgs e)
+    {
+        if (_favoritesView || _searchMode || _activeTab == null || IsThisPc(_activeTab.Path) ||
+            !Directory.Exists(_activeTab.Path)) return (false, "");
+        int index = GetDropFolderIndex(e);
+        if (index >= 0 && _files.Items[index].Tag is FileEntry entry && entry.IsDir)
+            return (true, entry.Path);
+        return (true, _activeTab.Path);
+    }
+
+    private int GetDropFolderIndex(DragEventArgs e)
+    {
+        var hit = _files.HitTest(_files.PointToClient(new Point(e.X, e.Y)));
+        return hit.Item != null && hit.Item.Tag is FileEntry entry && entry.IsDir &&
+            !FileOperations.IsRootPath(entry.Path) ? hit.Item.Index : -1;
+    }
+
+    private void ClearDragOverFolder()
+    {
+        if (_dragOverFolderIndex < 0) return;
+        _dragOverFolderIndex = -1;
+        _files.Invalidate();
+    }
+
+    private static bool IsFileDrop(DragEventArgs e) => e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop);
+
+    private static string[] ReadDroppedPaths(DragEventArgs e)
+    {
+        try
+        {
+            object raw = e.Data?.GetData(DataFormats.FileDrop);
+            IEnumerable<string> paths = raw switch
+            {
+                string[] array => array,
+                StringCollection collection => collection.Cast<string>(),
+                _ => Array.Empty<string>()
+            };
+            return paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+        }
+        catch { return Array.Empty<string>(); }
+    }
+
+    private async void DropFilesIntoDirectory(IEnumerable<string> paths, string targetDirectory, string tabId)
+    {
+        string[] sources = paths.Where(p => !FileOperations.IsRootPath(p)).ToArray();
+        if (sources.Length == 0) return;
+        UseWaitCursor = true;
+        _statusLeft.Text = $"正在拖放 {sources.Length} 个项目到 {targetDirectory}…";
+        try
+        {
+            var result = await Task.Run(() => FileOperations.Paste(sources, targetDirectory));
+            if (IsDisposed) return;
+            bool stillThere = _tabs.Any(t => t.Id == tabId &&
+                string.Equals(t.Path, targetDirectory, StringComparison.OrdinalIgnoreCase));
+            if (stillThere && !_favoritesView && !_searchMode && _activeTab?.Id == tabId)
+            {
+                _pendingSelectPath = result.Destinations.FirstOrDefault();
+                LoadDirectory();
+            }
+            _statusLeft.Text = result.Errors.Count == 0
+                ? $"已拖放 {result.SuccessCount} 个项目"
+                : $"拖放完成：成功 {result.SuccessCount} 个，失败 {result.Errors.Count} 个";
+            ShowOperationErrors("拖放完成，但以下项目失败", result.Errors);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show(this, "拖放失败：\n" + ex.Message, "资源管理器",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (!IsDisposed) UseWaitCursor = false;
+        }
     }
 
     /* ---------------- 复制 / 粘贴 / 删除 ---------------- */

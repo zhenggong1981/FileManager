@@ -79,6 +79,30 @@ internal static class FileOperations
         return result;
     }
 
+    /// <summary>判断文件拖放目标是否有效，并阻止把文件夹拖进自身或子目录。</summary>
+    public static bool CanDropFilesOnDirectory(string targetDirectory, IEnumerable<string> sources)
+    {
+        if (string.IsNullOrWhiteSpace(targetDirectory) || !Directory.Exists(targetDirectory)) return false;
+        try
+        {
+            bool hasSource = false;
+            foreach (string source in sources)
+            {
+                hasSource = true;
+                if (string.IsNullOrWhiteSpace(source) || IsRootPath(source)) return false;
+                if (!File.Exists(source) && !Directory.Exists(source)) return false;
+                if (!Directory.Exists(source)) continue;
+                string sourceRoot = FullDirectory(source);
+                if (string.Equals(FullDirectory(targetDirectory), sourceRoot, StringComparison.OrdinalIgnoreCase))
+                    continue; // 拖到原目录允许生成“ - 副本”。
+                if (FullDirectory(targetDirectory).StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return hasSource;
+        }
+        catch { return false; }
+    }
+
     private static string FullDirectory(string path) =>
         Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         + Path.DirectorySeparatorChar;

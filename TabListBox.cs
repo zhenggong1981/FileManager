@@ -12,6 +12,7 @@ public sealed class TabListBox : ListBox
     private int _hoverIndex = -1;
     private bool _hoverClose;
     private int _maxItemWidth;
+    private int _dropTargetIndex = -1;
 
     public event EventHandler<string> CloseRequested;
     public event EventHandler<string> RenameRequested;
@@ -52,6 +53,31 @@ public sealed class TabListBox : ListBox
         Invalidate();
     }
 
+    /// <summary>拖放悬停的标签索引；-1 表示无目标。</summary>
+    [System.ComponentModel.DefaultValue(-1)]
+    [System.ComponentModel.DesignerSerializationVisibility(
+        System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int DropTargetIndex
+    {
+        get => _dropTargetIndex;
+        set
+        {
+            if (_dropTargetIndex == value) return;
+            _dropTargetIndex = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>获取悬停标签；空白区域返回 null。</summary>
+    internal TabInfo DropTargetTab
+    {
+        get
+        {
+            int index = _dropTargetIndex;
+            return index >= 0 && index < Items.Count ? Items[index] as TabInfo : null;
+        }
+    }
+
     /// <summary>取某个标签实际占用的矩形（受 MaxItemWidth 约束）。</summary>
     private Rectangle ContentRect(int index)
     {
@@ -75,14 +101,16 @@ public sealed class TabListBox : ListBox
         var tab = (TabInfo)Items[e.Index];
         bool active = tab.Id == _activeId;
         bool hover = e.Index == _hoverIndex;
-        Color bg = active ? Color.White : hover ? Color.FromArgb(238, 242, 248) : BackColor;
+        bool dropTarget = e.Index == _dropTargetIndex;
+        Color bg = dropTarget ? Color.FromArgb(219, 234, 254)
+            : active ? Color.White : hover ? Color.FromArgb(238, 242, 248) : BackColor;
 
         Rectangle content = ContentRect(e.Index);
 
         using (var brush = new SolidBrush(bg))
             e.Graphics.FillRectangle(brush, content);
 
-        if (active)
+        if (active || dropTarget)
         {
             using var bar = new SolidBrush(Color.FromArgb(37, 99, 235));
             e.Graphics.FillRectangle(bar, new Rectangle(content.Left, content.Top + 9, 3, content.Height - 18));
