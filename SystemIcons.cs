@@ -59,6 +59,78 @@ internal static class SystemIcons
         return GetPathIcon(path, size);
     }
 
+    private static readonly HashSet<string> ThumbnailExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".webp"
+    };
+
+    /// <summary>为常见图片文件生成保持比例的缩略图；不支持或失败时返回 null。</summary>
+    public static Bitmap CreateImageThumbnail(string path, int size)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        string ext = Path.GetExtension(path);
+        if (string.IsNullOrEmpty(ext) || !ThumbnailExtensions.Contains(ext)) return null;
+
+        Image source = null;
+        try
+        {
+            source = Image.FromFile(path);
+            ApplyExifRotation(source);
+            var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                double scale = Math.Min((double)size / source.Width, (double)size / source.Height);
+                int w = Math.Max(1, (int)(source.Width * scale));
+                int h = Math.Max(1, (int)(source.Height * scale));
+                int x = (size - w) / 2;
+                int y = (size - h) / 2;
+                g.DrawImage(source, new Rectangle(x, y, w, h));
+            }
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            source?.Dispose();
+        }
+    }
+
+    /// <summary>把系统图标居中放入更大的缩略图画布，避免拉伸变形。</summary>
+    public static Bitmap CreateCenteredIcon(Bitmap source, int size)
+    {
+        var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using Graphics g = Graphics.FromImage(bmp);
+        g.Clear(Color.Transparent);
+        int w = Math.Min(source.Width, size);
+        int h = Math.Min(source.Height, size);
+        g.DrawImage(source, new Rectangle((size - w) / 2, (size - h) / 2, w, h));
+        return bmp;
+    }
+
+    private static void ApplyExifRotation(Image image)
+    {
+        const int OrientationId = 0x0112;
+        if (Array.IndexOf(image.PropertyIdList, OrientationId) < 0) return;
+        int orientation = BitConverter.ToInt16(image.GetPropertyItem(OrientationId).Value, 0);
+        switch (orientation)
+        {
+            case 2: image.RotateFlip(RotateFlipType.RotateNoneFlipX); break;
+            case 3: image.RotateFlip(RotateFlipType.Rotate180FlipNone); break;
+            case 4: image.RotateFlip(RotateFlipType.Rotate180FlipX); break;
+            case 5: image.RotateFlip(RotateFlipType.Rotate90FlipX); break;
+            case 6: image.RotateFlip(RotateFlipType.Rotate90FlipNone); break;
+            case 7: image.RotateFlip(RotateFlipType.Rotate270FlipX); break;
+            case 8: image.RotateFlip(RotateFlipType.Rotate270FlipNone); break;
+        }
+    }
+
     /// <summary>获取真实文件/文件夹路径对应的系统小图标；失败时返回 null。</summary>
     public static Bitmap GetPathIcon(string path, int size = 16)
     {

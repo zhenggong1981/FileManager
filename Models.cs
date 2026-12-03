@@ -54,6 +54,10 @@ internal sealed class AppState
     public string ActiveTabId { get; set; } = "";
     public List<FavoriteItem> Favorites { get; set; } = new();
     public bool GridView { get; set; }
+
+    /// <summary>是否处于缩略图视图（网格视图的一种，图片显示内容预览）。</summary>
+    public bool ThumbnailView { get; set; }
+
     public int SidebarWidth { get; set; } = 224;
 
     /// <summary>双击收藏夹里的文件夹时，是否在新标签页打开。</summary>

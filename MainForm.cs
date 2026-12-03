@@ -16,6 +16,7 @@ public partial class MainForm : Form
     private readonly List<FavoriteItem> _favorites = new();
     private readonly ImageList _smallIcons = new() { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
     private readonly ImageList _largeIcons = new() { ImageSize = new Size(32, 32), ColorDepth = ColorDepth.Depth32Bit };
+    private readonly ImageList _thumbnailIcons = new() { ImageSize = new Size(64, 64), ColorDepth = ColorDepth.Depth32Bit };
     private readonly Dictionary<string, int> _iconCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -36,6 +37,7 @@ public partial class MainForm : Form
     private List<FileEntry> _entries = new();
     private bool _favoritesView;
     private bool _gridView;
+    private bool _thumbnailView;
     private bool _suppressTabEvent;
     private int _desiredSidebarWidth = 224;
     private ContextMenuStrip _contextMenu;
@@ -70,6 +72,8 @@ public partial class MainForm : Form
     private bool _tabAutoFit;                // 标签当前是否处于自适应宽度模式
     private bool _activeTabOnTop;            // 当前打开的文件夹标签是否总是显示在标签栏最上方
     private int _lastHiddenMode = -1;        // 上次加载目录时的系统隐藏项目设置
+    private string _sortColumnName = "";     // 当前排序列（按列名识别，适配不同视图）
+    private bool _sortAscending = true;     // 当前排序方向
 
     private const string ThisPcPath = "::{ThisPC}";
     private static bool IsThisPc(string path) => string.Equals(path, ThisPcPath, StringComparison.OrdinalIgnoreCase);
@@ -153,7 +157,7 @@ public partial class MainForm : Form
         }
         else
         {
-            _viewButton.Text = _gridView ? "☰ 列表" : "▦ 网格";
+            ApplyViewMode();
         }
 
         Shown += (_, _) =>
@@ -369,6 +373,16 @@ public partial class MainForm : Form
 
         _files.DoubleClick += (_, _) => OpenSelected();
         _files.ItemSelectionChanged += (_, _) => UpdateSelectionStatus();
+        _files.ColumnClick += (_, e) =>
+        {
+            if (e.Column < 0 || e.Column >= _files.Columns.Count) return;
+            string name = _files.Columns[e.Column].Text.TrimEnd(' ', '▲', '▼');
+            if (_sortColumnName == name) _sortAscending = !_sortAscending;
+            else { _sortColumnName = name; _sortAscending = true; }
+            _files.ListViewItemSorter = new ListViewEntryComparer(_sortColumnName, _sortAscending);
+            _files.Sort();
+            ShowSortIndicator();
+        };
 
         _viewButton.Click += (_, _) => ToggleView();
         _settingsButton.Click += (_, _) => ShowSettings();
@@ -429,15 +443,53 @@ public partial class MainForm : Form
 
     private void ToggleView()
     {
-        _gridView = !_gridView;
-        _files.View = _gridView ? View.LargeIcon : View.Details;
-        _viewButton.Text = _gridView ? "☰ 列表" : "▦ 网格";
+        // 列表 → 网格 → 缩略图 → 列表，按钮文字始终表示下一种模式。
+        if (!_gridView)
+        {
+            _gridView = true;
+            _thumbnailView = false;
+        }
+        else if (!_thumbnailView)
+        {
+            _thumbnailView = true;
+        }
+        else
+        {
+            _gridView = false;
+            _thumbnailView = false;
+        }
+
+        ApplyViewMode();
+        RebuildIconListsAndRefresh();
         SaveState();
         // 点击后把焦点交回文件列表，避免状态栏按钮留下焦点虚线框
         BeginInvoke(new Action(() =>
         {
             try { if (!_files.IsDisposed) _files.Focus(); } catch { /* 忽略 */ }
         }));
+    }
+
+    private void ApplyViewMode()
+    {
+        _files.View = _gridView ? View.LargeIcon : View.Details;
+        _files.LargeImageList = _thumbnailView ? _thumbnailIcons : _largeIcons;
+        _viewButton.Text = !_gridView ? "▦ 网格"
+            : _thumbnailView ? "☰ 列表"
+            : "▧ 缩略图";
+        _viewButton.ToolTipText = _thumbnailView ? "切换到详细列表视图"
+            : _gridView ? "切换到缩略图视图" : "切换到大图标网格视图";
+    }
+
+    private void RebuildIconListsAndRefresh()
+    {
+        _smallIcons.Images.Clear();
+        _largeIcons.Images.Clear();
+        _thumbnailIcons.Images.Clear();
+        _iconCache.Clear();
+
+        if (_searchMode) RenderSearchResults();
+        else if (_favoritesView) RenderFavorites();
+        else RenderEntries();
     }
 
     private void BuildContextMenu()
@@ -490,6 +542,27 @@ public partial class MainForm : Form
             _files.Columns.Add("类型", 90);
             _files.Columns.Add("大小", 100);
         }
+        ShowSortIndicator();
+    }
+
+    /// <summary>在当前表头显示升序 / 降序标记。</summary>
+    private void ShowSortIndicator()
+    {
+        foreach (ColumnHeader column in _files.Columns)
+        {
+            string name = column.Text.TrimEnd(' ', '▲', '▼');
+            column.Text = name == _sortColumnName
+                ? name + (_sortAscending ? " ▲" : " ▼")
+                : name;
+        }
+    }
+
+    /// <summary>按当前表头设置重排 ListView；网格/缩略图视图不排序。</summary>
+    private void SortListView()
+    {
+        if (_files.View != View.Details || string.IsNullOrEmpty(_sortColumnName)) return;
+        _files.ListViewItemSorter = new ListViewEntryComparer(_sortColumnName, _sortAscending);
+        _files.Sort();
     }
 
     /* ---------------- 文件搜索 ---------------- */
@@ -681,6 +754,7 @@ public partial class MainForm : Form
             _files.Items.Add(item);
         }
         _files.EndUpdate();
+        SortListView();
 
         if (done)
         {
@@ -694,18 +768,7 @@ public partial class MainForm : Form
             _searchEntries.Clear();
             _searchEntries.AddRange(sorted);
 
-            _files.BeginUpdate();
-            _files.Items.Clear();
-            foreach (var e in _searchEntries)
-            {
-                var item = new ListViewItem(e.Name, GetIconIndex(e.IsDir, e.Extension, e.Path)) { Tag = e };
-                item.SubItems.Add(e.Location);
-                item.SubItems.Add(e.Modified > DateTime.MinValue ? e.Modified.ToString("yyyy-MM-dd HH:mm") : "");
-                item.SubItems.Add(e.IsDir ? "文件夹" : (e.Extension.Length > 1 ? e.Extension[1..].ToUpperInvariant() : "文件"));
-                item.SubItems.Add(e.IsDir ? "" : FormatSize(e.Size));
-                _files.Items.Add(item);
-            }
-            _files.EndUpdate();
+            RenderSearchResults();
 
             string tip = truncated ? $"（已达 {MaxSearchResults} 条上限，结果可能不完整）" : "";
             _statusLeft.Text = $"找到 {found} 项（用时 {timer.Elapsed.TotalSeconds:F2} 秒）{tip}";
@@ -716,19 +779,31 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>双击搜索结果：目录直接进入，文件则打开所在目录并选中它。</summary>
+    /// <summary>按当前图标/缩略图模式重建搜索结果列表。</summary>
+    private void RenderSearchResults()
+    {
+        _files.BeginUpdate();
+        _files.Items.Clear();
+        foreach (var e in _searchEntries)
+        {
+            var item = new ListViewItem(e.Name, GetIconIndex(e.IsDir, e.Extension, e.Path)) { Tag = e };
+            item.SubItems.Add(e.Location);
+            item.SubItems.Add(e.Modified > DateTime.MinValue ? e.Modified.ToString("yyyy-MM-dd HH:mm") : "");
+            item.SubItems.Add(e.IsDir ? "文件夹" : (e.Extension.Length > 1 ? e.Extension[1..].ToUpperInvariant() : "文件"));
+            item.SubItems.Add(e.IsDir ? "" : FormatSize(e.Size));
+            _files.Items.Add(item);
+        }
+        _files.EndUpdate();
+        SortListView();
+        ResetListScroll();
+    }
+
+    /// <summary>双击搜索结果：目录直接进入，文件使用系统关联程序打开。</summary>
     private void OpenSearchResult()
     {
         if (SelectedItem() is not FileEntry e) return;
-        if (e.IsDir)
-        {
-            Navigate(e.Path);
-            return;
-        }
-        string dir = Path.GetDirectoryName(e.Path);
-        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
-        _pendingSelectPath = e.Path;
-        Navigate(dir);
+        if (e.IsDir) Navigate(e.Path);
+        else OpenExternal(e.Path);
     }
 
     /* ---------------- 状态持久化 ---------------- */
@@ -753,6 +828,7 @@ public partial class MainForm : Form
                     _tabs.AddRange(state.Tabs ?? new List<TabInfo>());
                     _favorites.AddRange(state.Favorites ?? new List<FavoriteItem>());
                     _gridView = state.GridView;
+                    _thumbnailView = state.ThumbnailView && state.GridView;
                     _desiredSidebarWidth = state.SidebarWidth > 0 ? state.SidebarWidth : 224;
                     _openFavoriteInNewTab = state.OpenFavoriteInNewTab;
                     _tabWidthAutoFitEnabled = state.TabWidthAutoFitEnabled;
@@ -785,8 +861,7 @@ public partial class MainForm : Form
             if (!IsThisPc(tab.Path) && !Directory.Exists(tab.Path) && !File.Exists(tab.Path)) tab.Path = home;
         }
 
-        _viewButton.Text = _gridView ? "☰ 列表" : "▦ 网格";
-        _files.View = _gridView ? View.LargeIcon : View.Details;
+        ApplyViewMode();
         RefreshTabList();
     }
 
@@ -802,6 +877,7 @@ public partial class MainForm : Form
                 ActiveTabId = _activeTab?.Id ?? "",
                 Favorites = _favorites,
                 GridView = _gridView,
+                ThumbnailView = _thumbnailView,
                 SidebarWidth = _split.SplitterDistance > 0 ? _split.SplitterDistance : _desiredSidebarWidth,
                 OpenFavoriteInNewTab = _openFavoriteInNewTab,
                 TabWidthAutoFitEnabled = _tabWidthAutoFitEnabled,
@@ -1188,6 +1264,7 @@ public partial class MainForm : Form
             _files.Items.Add(item);
         }
         _files.EndUpdate();
+        SortListView();
         ResetListScroll();
         _statusLeft.Text = _statusLeft.Text.StartsWith("无法") ? _statusLeft.Text : $"{_entries.Count} 个项目";
 
@@ -1236,6 +1313,7 @@ public partial class MainForm : Form
             _files.Items.Add(item);
         }
         _files.EndUpdate();
+        SortListView();
         ResetListScroll();
         _statusLeft.Text = $"{_favorites.Count} 个收藏";
     }
@@ -1629,7 +1707,7 @@ public partial class MainForm : Form
                 Navigate(e.Path);
                 break;
             case FileEntry e:
-                OpenPreview(e);
+                OpenExternal(e.Path);
                 break;
             case FavoriteItem f when f.IsDir:
                 // 收藏夹里的文件夹：按设置决定是否在新标签页打开
@@ -1637,7 +1715,7 @@ public partial class MainForm : Form
                 else Navigate(f.Path);
                 break;
             case FavoriteItem f:
-                OpenPreview(new FileEntry { Path = f.Path, Name = f.Name, Extension = f.Extension });
+                OpenExternal(f.Path);
                 break;
         }
     }
@@ -1664,8 +1742,12 @@ public partial class MainForm : Form
 
     private int GetIconIndex(bool isDir, string ext, string path)
     {
-        // 文件夹按路径缓存，以保留各自的自定义图标；文件按扩展名复用系统关联图标。
-        string key = isDir ? "dir|" + path : "file|" + (string.IsNullOrEmpty(ext) ? "" : ext.ToLowerInvariant());
+        // 文件夹按路径缓存，以保留各自的自定义图标；普通图标模式下文件按扩展名复用。
+        // 缩略图模式文件必须按路径缓存，避免同一扩展名的图片共用第一张预览。
+        string mode = _thumbnailView ? "thumb" : "icon";
+        string key = isDir ? $"{mode}|dir|{path}"
+            : _thumbnailView ? $"{mode}|file|{path}"
+            : $"{mode}|file|{ext?.ToLowerInvariant()}";
         if (_iconCache.TryGetValue(key, out int cached)) return cached;
 
         Bitmap small = SystemIcons.GetPathIcon(path, 16);
@@ -1685,11 +1767,16 @@ public partial class MainForm : Form
         }
         small ??= new Bitmap(large, new Size(16, 16));
         large ??= new Bitmap(small, new Size(32, 32));
+        Bitmap thumbnail = _thumbnailView && !isDir
+            ? SystemIcons.CreateImageThumbnail(path, 64)
+            : null;
+        thumbnail ??= SystemIcons.CreateCenteredIcon(large, 64);
 
         try
         {
             _smallIcons.Images.Add(small);
             _largeIcons.Images.Add(large);
+            _thumbnailIcons.Images.Add(thumbnail);
             int index = _smallIcons.Images.Count - 1;
             _iconCache[key] = index;
             return index;
@@ -1698,6 +1785,7 @@ public partial class MainForm : Form
         {
             small.Dispose();
             large.Dispose();
+            thumbnail.Dispose();
         }
     }
 
@@ -1762,5 +1850,81 @@ public partial class MainForm : Form
     {
         SaveState();
         base.OnFormClosing(e);
+    }
+
+    /// <summary>按列表项绑定的 FileEntry / FavoriteItem 字段排序。</summary>
+    private sealed class ListViewEntryComparer : System.Collections.IComparer
+    {
+        private readonly string _column;
+        private readonly bool _ascending;
+
+        public ListViewEntryComparer(string column, bool ascending)
+        {
+            _column = column;
+            _ascending = ascending;
+        }
+
+        public int Compare(object x, object y)
+        {
+            if (x is not ListViewItem a || y is not ListViewItem b) return 0;
+            object ta = a.Tag, tb = b.Tag;
+            bool dirA = ta is FileEntry ea && ea.IsDir || ta is FavoriteItem fa && fa.IsDir;
+            bool dirB = tb is FileEntry eb && eb.IsDir || tb is FavoriteItem fb && fb.IsDir;
+            if (dirA != dirB) return dirA ? -1 : 1;
+
+            int result = _column switch
+            {
+                "修改日期" or "收藏时间" => Comparer<DateTime>.Default.Compare(GetDate(ta), GetDate(tb)),
+                "类型" => StringComparer.CurrentCultureIgnoreCase.Compare(GetTypeText(ta), GetTypeText(tb)),
+                "大小" => Comparer<long>.Default.Compare(GetSize(ta), GetSize(tb)),
+                "位置" => StringComparer.CurrentCultureIgnoreCase.Compare(GetLocation(ta), GetLocation(tb)),
+                "路径" => StringComparer.CurrentCultureIgnoreCase.Compare(GetPath(ta), GetPath(tb)),
+                _ => StringComparer.CurrentCultureIgnoreCase.Compare(GetName(ta), GetName(tb))
+            };
+            if (result == 0)
+                result = StringComparer.CurrentCultureIgnoreCase.Compare(GetName(ta), GetName(tb));
+            return _ascending ? result : -result;
+        }
+
+        private static string GetName(object o) => o switch
+        {
+            FileEntry e => e.Name ?? "",
+            FavoriteItem f => f.Name ?? "",
+            _ => ""
+        };
+
+        private static string GetPath(object o) => o switch
+        {
+            FileEntry e => e.Path ?? "",
+            FavoriteItem f => f.Path ?? "",
+            _ => ""
+        };
+
+        private static DateTime GetDate(object o) => o switch
+        {
+            FileEntry e => e.Modified,
+            FavoriteItem f => DateTimeOffset.FromUnixTimeMilliseconds(f.AddedAt).LocalDateTime,
+            _ => DateTime.MinValue
+        };
+
+        private static string GetTypeText(object o) => o switch
+        {
+            FileEntry e => e.IsDir ? "文件夹" : (e.Extension.Length > 1 ? e.Extension[1..].ToUpperInvariant() : "文件"),
+            FavoriteItem f => f.IsDir ? "文件夹" : (f.Extension.Length > 1 ? f.Extension[1..].ToUpperInvariant() : "文件"),
+            _ => ""
+        };
+
+        private static long GetSize(object o)
+        {
+            if (o is FileEntry e) return e.IsDir ? 0 : e.Size;
+            if (o is FavoriteItem f && !f.IsDir && File.Exists(f.Path))
+            {
+                try { return new FileInfo(f.Path).Length; }
+                catch { /* 文件不可访问时按 0 处理 */ }
+            }
+            return 0;
+        }
+
+        private static string GetLocation(object o) => o is FileEntry e ? e.Location ?? "" : "";
     }
 }
