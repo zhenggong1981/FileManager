@@ -146,4 +146,6 @@ FileManager/
 
 ## 许可证
 
-暂未添加开源许可证。如需开源，请先添加合适的 `LICENSE` 文件。
+本项目使用 [MIT License](LICENSE)。
+
+Copyright (c) 2026 茂强 郑
