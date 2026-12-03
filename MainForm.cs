@@ -1774,9 +1774,12 @@ public partial class MainForm : Form
 
         try
         {
-            _smallIcons.Images.Add(small);
-            _largeIcons.Images.Add(large);
-            _thumbnailIcons.Images.Add(thumbnail);
+            // ImageList 的原生句柄是延迟创建的：句柄创建前 Images.Add 只保存位图引用，
+            // 若随后释放位图，首次把 ImageList 绑定到控件时会批量克隆已释放的位图，
+            // 抛出 GDI+ "Parameter is not valid."。因此传入独立副本交给 ImageList 持有。
+            _smallIcons.Images.Add(new Bitmap(small));
+            _largeIcons.Images.Add(new Bitmap(large));
+            _thumbnailIcons.Images.Add(new Bitmap(thumbnail));
             int index = _smallIcons.Images.Count - 1;
             _iconCache[key] = index;
             return index;
