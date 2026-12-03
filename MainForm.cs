@@ -46,6 +46,7 @@ public partial class MainForm : Form
     private ToolStripMenuItem _pasteMenuItem;
     private ToolStripMenuItem _deleteMenuItem;
     private ToolStripMenuItem _renameMenuItem;
+    private ToolStripMenuItem _openInNewTabMenuItem;
 
     /// <summary>
     /// 是否运行在 Visual Studio 设计器中。
@@ -512,12 +513,13 @@ public partial class MainForm : Form
     {
         _contextMenu = new ContextMenuStrip();
         _contextMenu.Items.Add("打开", null, (_, _) => OpenSelected());
-        _contextMenu.Items.Add("在新标签中打开", null, (_, _) =>
+        _openInNewTabMenuItem = new ToolStripMenuItem("在新标签中打开", null, (_, _) =>
         {
             var item = SelectedItem();
             if (item is FileEntry e && e.IsDir) NewTab(e.Path);
             else if (item is FavoriteItem f && f.IsDir) NewTab(f.Path);
         });
+        _contextMenu.Items.Add(_openInNewTabMenuItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
 
         _copyMenuItem = new ToolStripMenuItem("复制", null, (_, _) => CopySelected())
@@ -575,6 +577,14 @@ public partial class MainForm : Form
         _copyMenuItem.Enabled = editable;
         _deleteMenuItem.Enabled = editable;
         _renameMenuItem.Enabled = paths.Count == 1 && editable;
+        // 只有单选文件夹才显示「在新标签中打开」；文件、空白区域和多选时隐藏。
+        bool isFolder = paths.Count == 1 && SelectedItem() switch
+        {
+            FileEntry e => e.IsDir,
+            FavoriteItem f => f.IsDir,
+            _ => false
+        };
+        _openInNewTabMenuItem.Visible = isFolder;
         _pasteMenuItem.Enabled = CanPaste();
     }
 
