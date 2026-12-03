@@ -138,6 +138,42 @@ internal static class FileOperations
         Directory.SetLastWriteTimeUtc(destinationDirectory, Directory.GetLastWriteTimeUtc(sourceDirectory));
     }
 
+    /// <summary>
+    /// 重命名文件或文件夹。newName 只能是名称，不能包含路径；不覆盖已有项目。
+    /// 返回新路径，名称未改变时返回原路径。
+    /// </summary>
+    public static string Rename(string sourcePath, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) throw new IOException("源项目不存在。");
+        if (IsRootPath(sourcePath)) throw new IOException("不能重命名磁盘或共享根目录。");
+
+        bool isDirectory = Directory.Exists(sourcePath);
+        if (!isDirectory && !File.Exists(sourcePath))
+            throw new FileNotFoundException("源项目不存在或不可访问。", sourcePath);
+
+        string name = (newName ?? "").Trim();
+        if (name.Length == 0) throw new ArgumentException("名称不能为空。");
+        if (name is "." or "..") throw new ArgumentException("名称不能是“.”或“..”。");
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0)
+            throw new ArgumentException("名称不能包含路径分隔符或非法字符。");
+
+        string directory = Path.GetDirectoryName(sourcePath.TrimEnd(Path.DirectorySeparatorChar));
+        if (string.IsNullOrEmpty(directory)) throw new IOException("无法确定源项目所在目录。");
+        string destination = Path.Combine(directory, name);
+        if (File.Exists(destination) || Directory.Exists(destination))
+        {
+            if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destination),
+                StringComparison.OrdinalIgnoreCase))
+                return sourcePath; // Windows 下仅大小写不同也视为未改变，避免自行处理大小写敏感重命名。
+            throw new IOException($"已存在名为“{name}”的项目，请换一个名称。");
+        }
+
+        if (isDirectory) Directory.Move(sourcePath, destination);
+        else File.Move(sourcePath, destination);
+        return destination;
+    }
+
     private const uint FO_DELETE = 0x0003;
     private const ushort FOF_SILENT = 0x0004;
     private const ushort FOF_NOCONFIRMATION = 0x0010;

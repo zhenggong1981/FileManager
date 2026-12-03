@@ -43,7 +43,9 @@
 - **其他**
   - 双击文件默认使用系统关联程序打开
   - Ctrl+C / Ctrl+V 复制粘贴，Delete 移入回收站（二次确认、支持多选、同名自动使用“ - 副本”后缀）
-  - 右键菜单同样提供复制、粘贴、删除；搜索和收藏视图也支持复制、删除
+  - 右键菜单同样提供复制、粘贴、删除、重命名；搜索和收藏视图也支持复制、删除、重命名
+  - F2 或右键「重命名」修改文件/文件夹名称；文件默认保留扩展名，重名或非法名称会提示且不覆盖原项目
+  - 重命名后自动同步已打开标签页与收藏路径
   - 文件大小、修改日期、类型显示
   - 复制路径、使用系统程序打开
   - 标签宽度自适应
@@ -98,6 +100,7 @@ bin/Release/net11.0-windows/
 | `Ctrl + D` | 收藏 / 取消收藏 |
 | `Ctrl + ,` | 打开设置 |
 | `F5` | 刷新当前目录或重新搜索 |
+| `F2` | 重命名选中的文件或文件夹 |
 | `Esc` | 清空搜索并退出搜索模式 |
 
 ## 设置项
@@ -132,6 +135,9 @@ FileManager/
 ├── InputDialog.Designer.cs
 ├── TabListBox.cs
 ├── FileSearch.cs
+├── FileOperations.cs
+├── RenameForm.cs
+├── RenameForm.Designer.cs
 ├── SystemIcons.cs
 ├── Models.cs
 ├── Properties/

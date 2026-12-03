@@ -45,6 +45,7 @@ public partial class MainForm : Form
     private ToolStripMenuItem _copyMenuItem;
     private ToolStripMenuItem _pasteMenuItem;
     private ToolStripMenuItem _deleteMenuItem;
+    private ToolStripMenuItem _renameMenuItem;
 
     /// <summary>
     /// 是否运行在 Visual Studio 设计器中。
@@ -377,6 +378,17 @@ public partial class MainForm : Form
 
         _files.DoubleClick += (_, _) => OpenSelected();
         _files.ItemSelectionChanged += (_, _) => UpdateSelectionStatus();
+        _files.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right) return;
+            var hit = _files.HitTest(e.X, e.Y);
+            if (hit.Item != null && !hit.Item.Selected)
+            {
+                _files.SelectedItems.Clear();
+                hit.Item.Selected = true;
+                if (_files.Focused) hit.Item.Focused = true;
+            }
+        };
         _files.ColumnClick += (_, e) =>
         {
             if (e.Column < 0 || e.Column >= _files.Columns.Count) return;
@@ -517,6 +529,9 @@ public partial class MainForm : Form
         _contextMenu.Items.Add(_copyMenuItem);
         _contextMenu.Items.Add(_pasteMenuItem);
         _contextMenu.Items.Add(_deleteMenuItem);
+        _renameMenuItem = new ToolStripMenuItem("重命名", null, (_, _) => RenameSelected())
+        { ShortcutKeyDisplayString = "F2" };
+        _contextMenu.Items.Add(_renameMenuItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
 
         _contextMenu.Items.Add("收藏 / 取消收藏", null, (_, _) => ToggleFavorite());
@@ -559,6 +574,7 @@ public partial class MainForm : Form
         bool editable = paths.Count > 0 && paths.All(p => !FileOperations.IsRootPath(p));
         _copyMenuItem.Enabled = editable;
         _deleteMenuItem.Enabled = editable;
+        _renameMenuItem.Enabled = paths.Count == 1 && editable;
         _pasteMenuItem.Enabled = CanPaste();
     }
 
@@ -691,6 +707,82 @@ public partial class MainForm : Form
 
         _statusLeft.Text = success > 0 ? $"已将 {success} 个项目移到回收站" : "未删除任何项目";
         ShowOperationErrors("删除完成，但以下项目失败", errors);
+    }
+
+    /* ---------------- 重命名 ---------------- */
+
+    private void RenameSelected()
+    {
+        string source = SelectedPaths().FirstOrDefault();
+        if (string.IsNullOrEmpty(source) || FileOperations.IsRootPath(source)) return;
+        bool isDir = Directory.Exists(source);
+        string oldName = Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar));
+        string directory = Path.GetDirectoryName(source.TrimEnd(Path.DirectorySeparatorChar)) ?? "";
+
+        using var dialog = new RenameForm(oldName);
+        if (isDir) dialog.Text = "重命名文件夹";
+        else dialog.Text = "重命名文件";
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        string newName = dialog.NewName;
+        if (string.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase)) return;
+        // 文件默认只选中主文件名，保留扩展名；用户若删除扩展名，仍按资源管理器的规则允许。
+        try
+        {
+            string destination = FileOperations.Rename(source, newName);
+            if (string.Equals(destination, source, StringComparison.OrdinalIgnoreCase)) return;
+            ReplaceRenamedPath(source, destination);
+            SaveState();
+
+            if (_searchMode) StartSearch();
+            else if (_favoritesView) RenderFavorites();
+            else
+            {
+                _pendingSelectPath = destination;
+                LoadDirectory();
+            }
+            _statusLeft.Text = $"已重命名为“{newName}”";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "重命名失败：\n" + ex.Message, "资源管理器",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    /// <summary>同步已打开标签页和收藏夹中的旧路径；仅匹配完整路径段，避免误改同名前缀目录。</summary>
+    private void ReplaceRenamedPath(string oldPath, string newPath)
+    {
+        string oldFull = Path.GetFullPath(oldPath).TrimEnd(Path.DirectorySeparatorChar);
+        string newFull = Path.GetFullPath(newPath).TrimEnd(Path.DirectorySeparatorChar);
+        string Map(string path)
+        {
+            if (string.IsNullOrEmpty(path) || IsThisPc(path)) return path;
+            try
+            {
+                string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+                if (string.Equals(full, oldFull, StringComparison.OrdinalIgnoreCase)) return newFull;
+                if (full.StartsWith(oldFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    return newFull + full[oldFull.Length..];
+            }
+            catch { /* 保留无法规范化的历史路径 */ }
+            return path;
+        }
+
+        foreach (var tab in _tabs)
+        {
+            tab.Path = Map(tab.Path);
+            tab.History = tab.History.Select(Map).ToList();
+            if (!tab.CustomName) tab.Name = LocationName(tab.Path);
+        }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var favorite in _favorites)
+        {
+            favorite.Path = Map(favorite.Path);
+            favorite.Name = Path.GetFileName(favorite.Path.TrimEnd(Path.DirectorySeparatorChar));
+        }
+        _favorites.RemoveAll(f => !seen.Add(f.Path));
+        RefreshTabList();
     }
 
     private void RepairTabPathsAfterDelete()
@@ -2024,6 +2116,7 @@ public partial class MainForm : Form
             if (ctrl && code == Keys.C) { CopySelected(); return true; }
             if (ctrl && code == Keys.V) { PasteFiles(); return true; }
             if (!ctrl && !alt && code == Keys.Delete) { DeleteSelected(); return true; }
+            if (!ctrl && !alt && code == Keys.F2) { RenameSelected(); return true; }
         }
 
         if (ctrl && code == Keys.N) { NewTab(); return true; }
