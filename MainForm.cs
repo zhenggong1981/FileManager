@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -41,6 +42,9 @@ public partial class MainForm : Form
     private bool _suppressTabEvent;
     private int _desiredSidebarWidth = 224;
     private ContextMenuStrip _contextMenu;
+    private ToolStripMenuItem _copyMenuItem;
+    private ToolStripMenuItem _pasteMenuItem;
+    private ToolStripMenuItem _deleteMenuItem;
 
     /// <summary>
     /// 是否运行在 Visual Studio 设计器中。
@@ -503,6 +507,18 @@ public partial class MainForm : Form
             else if (item is FavoriteItem f && f.IsDir) NewTab(f.Path);
         });
         _contextMenu.Items.Add(new ToolStripSeparator());
+
+        _copyMenuItem = new ToolStripMenuItem("复制", null, (_, _) => CopySelected())
+        { ShortcutKeyDisplayString = "Ctrl+C" };
+        _pasteMenuItem = new ToolStripMenuItem("粘贴", null, (_, _) => PasteFiles())
+        { ShortcutKeyDisplayString = "Ctrl+V" };
+        _deleteMenuItem = new ToolStripMenuItem("删除", null, (_, _) => DeleteSelected())
+        { ShortcutKeyDisplayString = "Delete" };
+        _contextMenu.Items.Add(_copyMenuItem);
+        _contextMenu.Items.Add(_pasteMenuItem);
+        _contextMenu.Items.Add(_deleteMenuItem);
+        _contextMenu.Items.Add(new ToolStripSeparator());
+
         _contextMenu.Items.Add("收藏 / 取消收藏", null, (_, _) => ToggleFavorite());
         _contextMenu.Items.Add("复制路径", null, (_, _) =>
         {
@@ -514,7 +530,196 @@ public partial class MainForm : Form
             string p = SelectedPath();
             if (!string.IsNullOrEmpty(p)) OpenExternal(p);
         });
+        _contextMenu.Opening += (_, _) => UpdateContextMenuState();
         _files.ContextMenuStrip = _contextMenu;
+    }
+
+    /* ---------------- 复制 / 粘贴 / 删除 ---------------- */
+
+    private List<string> SelectedPaths()
+    {
+        var paths = new List<string>();
+        foreach (ListViewItem item in _files.SelectedItems)
+        {
+            string path = item.Tag switch
+            {
+                FileEntry e => e.Path,
+                FavoriteItem f => f.Path,
+                _ => null
+            };
+            if (!string.IsNullOrEmpty(path) && !paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                paths.Add(path);
+        }
+        return paths;
+    }
+
+    private void UpdateContextMenuState()
+    {
+        var paths = SelectedPaths();
+        bool editable = paths.Count > 0 && paths.All(p => !FileOperations.IsRootPath(p));
+        _copyMenuItem.Enabled = editable;
+        _deleteMenuItem.Enabled = editable;
+        _pasteMenuItem.Enabled = CanPaste();
+    }
+
+    private bool CanPaste()
+    {
+        if (_favoritesView || _searchMode || _activeTab == null || IsThisPc(_activeTab.Path)) return false;
+        if (!Directory.Exists(_activeTab.Path)) return false;
+        try { return Clipboard.ContainsFileDropList(); }
+        catch { return false; }
+    }
+
+    private void CopySelected()
+    {
+        var paths = SelectedPaths().Where(p => !FileOperations.IsRootPath(p)).ToList();
+        if (paths.Count == 0) return;
+        try
+        {
+            var files = new StringCollection();
+            foreach (string path in paths) files.Add(path);
+            // 剪贴板偶尔被其它程序占用，短暂重试，避免直接弹错。
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetFileDropList(files);
+                    break;
+                }
+                catch (System.Runtime.InteropServices.ExternalException) when (attempt < 9)
+                {
+                    Thread.Sleep(100);
+                }
+            }
+            _statusLeft.Text = $"已复制 {paths.Count} 个项目到剪贴板";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "无法写入剪贴板：\n" + ex.Message, "资源管理器",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async void PasteFiles()
+    {
+        if (!CanPaste()) return;
+        string target = _activeTab.Path;
+        string[] sources;
+        try
+        {
+            sources = Clipboard.GetFileDropList().Cast<string>()
+                .Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "无法读取剪贴板：\n" + ex.Message, "资源管理器",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (sources.Length == 0) return;
+
+        UseWaitCursor = true;
+        _statusLeft.Text = $"正在粘贴 {sources.Length} 个项目到 {target}…";
+        try
+        {
+            var result = await Task.Run(() => FileOperations.Paste(sources, target));
+            if (IsDisposed) return;
+
+            // 操作期间用户可能已切到别的目录：只在仍位于目标目录时刷新并选中新项目。
+            if (!_favoritesView && !_searchMode &&
+                string.Equals(_activeTab?.Path, target, StringComparison.OrdinalIgnoreCase))
+            {
+                if (result.Destinations.Count > 0) _pendingSelectPath = result.Destinations[0];
+                LoadDirectory();
+            }
+
+            _statusLeft.Text = result.Errors.Count == 0
+                ? $"已粘贴 {result.SuccessCount} 个项目"
+                : $"粘贴完成：成功 {result.SuccessCount} 个，失败 {result.Errors.Count} 个";
+            ShowOperationErrors("粘贴完成，但以下项目失败", result.Errors);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show(this, "粘贴失败：\n" + ex.Message, "资源管理器",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (!IsDisposed) UseWaitCursor = false;
+        }
+    }
+
+    private void DeleteSelected()
+    {
+        var paths = SelectedPaths().Where(p => !FileOperations.IsRootPath(p)).ToList();
+        if (paths.Count == 0) return;
+        string what = paths.Count == 1
+            ? $"“{Path.GetFileName(paths[0].TrimEnd('\\'))}”"
+            : $"选中的 {paths.Count} 个项目";
+        var answer = MessageBox.Show(this,
+            $"确定将{what}移到回收站吗？\n\n此操作可通过回收站还原。",
+            "删除", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (answer != DialogResult.Yes) return;
+
+        int success = 0;
+        var errors = new List<string>();
+        UseWaitCursor = true;
+        try
+        {
+            foreach (string path in paths)
+            {
+                int code = FileOperations.SendToRecycleBin(path);
+                if (code == 0) success++;
+                else errors.Add($"{Path.GetFileName(path.TrimEnd('\\'))}：删除失败（错误码 0x{code:X8}）");
+            }
+        }
+        catch (Exception ex)
+        {
+            errors.Add(ex.Message);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+        }
+
+        RepairTabPathsAfterDelete();
+        if (_searchMode) StartSearch();
+        else if (_favoritesView) RenderFavorites();
+        else LoadDirectory();
+        SaveState();
+
+        _statusLeft.Text = success > 0 ? $"已将 {success} 个项目移到回收站" : "未删除任何项目";
+        ShowOperationErrors("删除完成，但以下项目失败", errors);
+    }
+
+    private void RepairTabPathsAfterDelete()
+    {
+        bool changed = false;
+        foreach (var tab in _tabs)
+        {
+            if (IsThisPc(tab.Path) || Directory.Exists(tab.Path) || File.Exists(tab.Path)) continue;
+            string current = tab.Path;
+            while (!string.IsNullOrEmpty(current) && !Directory.Exists(current))
+                current = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(current)) current = ThisPcPath;
+
+            tab.Path = current;
+            tab.History = new List<string> { current };
+            tab.Index = 0;
+            if (!tab.CustomName) tab.Name = LocationName(current);
+            changed = true;
+        }
+        if (changed) RefreshTabList();
+    }
+
+    private void ShowOperationErrors(string title, List<string> errors)
+    {
+        if (errors.Count == 0) return;
+        string detail = string.Join("\n", errors.Take(8));
+        if (errors.Count > 8) detail += $"\n…另有 {errors.Count - 8} 项失败";
+        MessageBox.Show(this, title + "：\n\n" + detail, "资源管理器",
+            MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private void SetColumns(bool favorites, bool search = false)
@@ -1580,8 +1785,9 @@ public partial class MainForm : Form
 
     private void UpdateSelectionStatus()
     {
+        int count = _files.SelectedItems.Count;
         object sel = SelectedItem();
-        _statusRight.Text = sel switch
+        _statusRight.Text = count > 1 ? $"已选 {count} 个项目" : sel switch
         {
             FileEntry e => "已选：" + e.Name,
             FavoriteItem f => "已选：" + f.Name,
@@ -1809,6 +2015,16 @@ public partial class MainForm : Form
         Keys code = keyData & Keys.KeyCode;
         bool ctrl = (keyData & Keys.Control) != 0;
         bool alt = (keyData & Keys.Alt) != 0;
+        bool shift = (keyData & Keys.Shift) != 0;
+        bool editingText = _pathBox.Focused || _searchBox.Focused;
+
+        // 文本框里的 Ctrl+C / Ctrl+V / Delete 保留给文本编辑；其余情况由文件列表处理。
+        if (!editingText && !shift)
+        {
+            if (ctrl && code == Keys.C) { CopySelected(); return true; }
+            if (ctrl && code == Keys.V) { PasteFiles(); return true; }
+            if (!ctrl && !alt && code == Keys.Delete) { DeleteSelected(); return true; }
+        }
 
         if (ctrl && code == Keys.N) { NewTab(); return true; }
         if (ctrl && code == Keys.W) { if (!_favoritesView && _activeTab != null) CloseTab(_activeTab.Id); return true; }

@@ -275,7 +275,7 @@
             _files.Dock = DockStyle.Fill;
             _files.FullRowSelect = true;
             _files.Location = new Point(0, 88);
-            _files.MultiSelect = false;
+            _files.MultiSelect = true;
             _files.Name = "_files";
             _files.Size = new Size(1123, 671);
             _files.TabIndex = 2;
@@ -548,7 +548,7 @@
             // _statusLeft
             // 
             _statusLeft.Name = "_statusLeft";
-            _statusLeft.Size = new Size(1051, 17);
+            _statusLeft.Size = new Size(1004, 17);
             _statusLeft.Spring = true;
             _statusLeft.Text = "就绪";
             _statusLeft.TextAlign = ContentAlignment.MiddleLeft;
@@ -567,7 +567,7 @@
             _viewButton.ForeColor = Color.FromArgb(55, 65, 81);
             _viewButton.Margin = new Padding(8, 1, 2, 1);
             _viewButton.Name = "_viewButton";
-            _viewButton.Size = new Size(44, 20);
+            _viewButton.Size = new Size(60, 20);
             _viewButton.Text = "▦ 网格";
             _viewButton.ToolTipText = "在列表与网格视图之间切换";
             // 

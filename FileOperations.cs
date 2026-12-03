@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+
+namespace ZiyuanFileExplorer;
+
+/// <summary>
+/// 文件系统操作：复制/粘贴（含冲突重命名、递归目录、防止复制到自身子目录）和回收站删除。
+/// 不依赖第三方库；Shell 删除使用 SHFileOperation + FOF_ALLOWUNDO。
+/// </summary>
+internal static class FileOperations
+{
+    public sealed class PasteResult
+    {
+        public int SuccessCount { get; set; }
+        public List<string> Destinations { get; } = new();
+        public List<string> Errors { get; } = new();
+    }
+
+    public static bool IsRootPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string root = Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return !string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    public static PasteResult Paste(IEnumerable<string> sources, string targetDirectory)
+    {
+        var result = new PasteResult();
+        if (string.IsNullOrWhiteSpace(targetDirectory) || !Directory.Exists(targetDirectory))
+        {
+            result.Errors.Add("目标目录不存在或不可访问。");
+            return result;
+        }
+
+        foreach (string source in sources)
+        {
+            if (string.IsNullOrWhiteSpace(source)) continue;
+            try
+            {
+                if (!File.Exists(source) && !Directory.Exists(source))
+                    throw new FileNotFoundException("源项目不存在或不可访问。", source);
+                if (IsRootPath(source))
+                    throw new IOException("不能复制磁盘或共享根目录。");
+
+                string destination = GetDestinationPath(source, targetDirectory);
+                if (Directory.Exists(source))
+                {
+                    string sourceRoot = FullDirectory(source);
+                    string targetRoot = FullDirectory(targetDirectory);
+                    string destinationRoot = FullDirectory(destination);
+                    bool sameDirectory = string.Equals(sourceRoot, targetRoot, StringComparison.OrdinalIgnoreCase);
+                    // 同目录创建“xxx - 副本”是允许的（复制时跳过目标自身）；
+                    // 但复制到源文件夹的其它子目录会无限递归，必须禁止。
+                    if (!sameDirectory && destinationRoot.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("不能把文件夹复制到它自身或它的子目录中。");
+
+                    CopyDirectory(source, destination, destination);
+                }
+                else
+                {
+                    File.Copy(source, destination, false);
+                }
+
+                result.SuccessCount++;
+                result.Destinations.Add(destination);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"{SafeName(source)}：{ex.Message}");
+            }
+        }
+        return result;
+    }
+
+    private static string FullDirectory(string path) =>
+        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+        + Path.DirectorySeparatorChar;
+
+    private static string SafeName(string path)
+    {
+        try
+        {
+            string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return string.IsNullOrEmpty(name) ? path : name;
+        }
+        catch { return path; }
+    }
+
+    private static string GetDestinationPath(string source, string targetDirectory)
+    {
+        string name = SafeName(source);
+        if (string.IsNullOrEmpty(name)) throw new IOException("无法确定源项目名称。");
+
+        string destination = Path.Combine(targetDirectory, name);
+        bool sameSource = string.Equals(Path.GetFullPath(destination), Path.GetFullPath(source),
+            StringComparison.OrdinalIgnoreCase);
+        // 文件夹复制到它自己所在目录时，目标会落在源内部，必须强制使用“ - 副本”名称。
+        bool copyIntoSelf = Directory.Exists(source) &&
+            string.Equals(FullDirectory(targetDirectory), FullDirectory(source), StringComparison.OrdinalIgnoreCase);
+        if (!sameSource && !copyIntoSelf && !File.Exists(destination) && !Directory.Exists(destination))
+            return destination;
+
+        bool isDir = Directory.Exists(source);
+        string stem = isDir ? name : Path.GetFileNameWithoutExtension(name);
+        string ext = isDir ? "" : Path.GetExtension(name);
+        for (int i = 1; ; i++)
+        {
+            string suffix = i == 1 ? " - 副本" : $" - 副本 ({i})";
+            string candidate = Path.Combine(targetDirectory, stem + suffix + ext);
+            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+        }
+    }
+
+    private static void CopyDirectory(string sourceDirectory, string destinationDirectory, string skipDirectory = null)
+    {
+        Directory.CreateDirectory(destinationDirectory);
+        foreach (string file in Directory.GetFiles(sourceDirectory))
+            File.Copy(file, Path.Combine(destinationDirectory, Path.GetFileName(file)), false);
+
+        foreach (string directory in Directory.GetDirectories(sourceDirectory))
+        {
+            // 同目录粘贴时，目标文件夹刚刚创建，不能把它自身再复制进去。
+            if (skipDirectory != null &&
+                string.Equals(Path.GetFullPath(directory), Path.GetFullPath(skipDirectory), StringComparison.OrdinalIgnoreCase))
+                continue;
+            // 跳过 junction/符号链接目录，避免递归进入链接目标造成无限循环。
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) continue;
+
+            CopyDirectory(directory, Path.Combine(destinationDirectory, Path.GetFileName(directory)));
+        }
+        Directory.SetLastWriteTimeUtc(destinationDirectory, Directory.GetLastWriteTimeUtc(sourceDirectory));
+    }
+
+    private const uint FO_DELETE = 0x0003;
+    private const ushort FOF_SILENT = 0x0004;
+    private const ushort FOF_NOCONFIRMATION = 0x0010;
+    private const ushort FOF_ALLOWUNDO = 0x0040;
+    private const ushort FOF_NOERRORUI = 0x0400;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    private struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+
+    /// <summary>把文件或文件夹移入回收站；返回 0 表示成功，否则为 Windows 错误码。</summary>
+    public static int SendToRecycleBin(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || IsRootPath(path)) return 2;
+        var operation = new SHFILEOPSTRUCT
+        {
+            hwnd = IntPtr.Zero,
+            wFunc = FO_DELETE,
+            // Marshal 会再补一个终止符，因此这里以单个 \0 结尾即可形成双 null。
+            pFrom = path + "\0",
+            pTo = null,
+            fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+            fAnyOperationsAborted = false,
+            hNameMappings = IntPtr.Zero,
+            lpszProgressTitle = null
+        };
+        return SHFileOperation(ref operation);
+    }
+}
