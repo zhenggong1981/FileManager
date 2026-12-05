@@ -304,10 +304,10 @@
             // 
             _searchLabel.Dock = DockStyle.Fill;
             _searchLabel.ForeColor = Color.FromArgb(71, 85, 105);
-            _searchLabel.Location = new Point(12, 4);
-            _searchLabel.Margin = new Padding(0);
+            _searchLabel.Location = new Point(12, 8);
+            _searchLabel.Margin = new Padding(0, 4, 0, 3);
             _searchLabel.Name = "_searchLabel";
-            _searchLabel.Size = new Size(96, 30);
+            _searchLabel.Size = new Size(96, 23);
             _searchLabel.TabIndex = 0;
             _searchLabel.Text = "🔍 搜索文件名";
             _searchLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -316,8 +316,8 @@
             // 
             _searchBox.Dock = DockStyle.Fill;
             _searchBox.Font = new Font("Microsoft YaHei UI", 9F);
-            _searchBox.Location = new Point(108, 4);
-            _searchBox.Margin = new Padding(0, 0, 8, 0);
+            _searchBox.Location = new Point(108, 8);
+            _searchBox.Margin = new Padding(0, 4, 8, 3);
             _searchBox.Name = "_searchBox";
             _searchBox.Size = new Size(899, 23);
             _searchBox.TabIndex = 1;
@@ -328,10 +328,10 @@
             _searchRecursive.CheckState = CheckState.Checked;
             _searchRecursive.Dock = DockStyle.Fill;
             _searchRecursive.ForeColor = Color.FromArgb(71, 85, 105);
-            _searchRecursive.Location = new Point(1015, 4);
-            _searchRecursive.Margin = new Padding(0);
+            _searchRecursive.Location = new Point(1015, 8);
+            _searchRecursive.Margin = new Padding(0, 4, 0, 3);
             _searchRecursive.Name = "_searchRecursive";
-            _searchRecursive.Size = new Size(96, 30);
+            _searchRecursive.Size = new Size(96, 23);
             _searchRecursive.TabIndex = 2;
             _searchRecursive.Text = "包含子目录";
             // 
