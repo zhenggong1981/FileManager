@@ -274,8 +274,7 @@
             _files.BorderStyle = BorderStyle.None;
             _files.Dock = DockStyle.Fill;
             _files.FullRowSelect = true;
-            _files.Location = new Point(0, 88);
-            _files.MultiSelect = true;
+            _files.Location = new Point(0, 48);
             _files.Name = "_files";
             _files.Size = new Size(1123, 671);
             _files.TabIndex = 2;
@@ -285,14 +284,14 @@
             // _searchBar
             // 
             _searchBar.ColumnCount = 3;
-            _searchBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64F));
+            _searchBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96F));
             _searchBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             _searchBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96F));
             _searchBar.Controls.Add(_searchLabel, 0, 0);
             _searchBar.Controls.Add(_searchBox, 1, 0);
             _searchBar.Controls.Add(_searchRecursive, 2, 0);
-            _searchBar.Dock = DockStyle.Top;
-            _searchBar.Location = new Point(0, 48);
+            _searchBar.Dock = DockStyle.Bottom;
+            _searchBar.Location = new Point(0, 719);
             _searchBar.Margin = new Padding(0);
             _searchBar.Name = "_searchBar";
             _searchBar.Padding = new Padding(12, 4, 12, 6);
@@ -308,19 +307,19 @@
             _searchLabel.Location = new Point(12, 4);
             _searchLabel.Margin = new Padding(0);
             _searchLabel.Name = "_searchLabel";
-            _searchLabel.Size = new Size(64, 30);
+            _searchLabel.Size = new Size(96, 30);
             _searchLabel.TabIndex = 0;
-            _searchLabel.Text = "🔍 搜索";
+            _searchLabel.Text = "🔍 搜索文件名";
             _searchLabel.TextAlign = ContentAlignment.MiddleLeft;
             // 
             // _searchBox
             // 
             _searchBox.Dock = DockStyle.Fill;
             _searchBox.Font = new Font("Microsoft YaHei UI", 9F);
-            _searchBox.Location = new Point(76, 4);
+            _searchBox.Location = new Point(108, 4);
             _searchBox.Margin = new Padding(0, 0, 8, 0);
             _searchBox.Name = "_searchBox";
-            _searchBox.Size = new Size(931, 23);
+            _searchBox.Size = new Size(899, 23);
             _searchBox.TabIndex = 1;
             // 
             // _searchRecursive
@@ -548,7 +547,7 @@
             // _statusLeft
             // 
             _statusLeft.Name = "_statusLeft";
-            _statusLeft.Size = new Size(1004, 17);
+            _statusLeft.Size = new Size(1035, 17);
             _statusLeft.Spring = true;
             _statusLeft.Text = "就绪";
             _statusLeft.TextAlign = ContentAlignment.MiddleLeft;

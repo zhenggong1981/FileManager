@@ -47,6 +47,7 @@ public partial class MainForm : Form
     private ToolStripMenuItem _deleteMenuItem;
     private ToolStripMenuItem _renameMenuItem;
     private ToolStripMenuItem _openInNewTabMenuItem;
+    private ToolStripMenuItem _openInExplorerMenuItem;
 
     /// <summary>
     /// 是否运行在 Visual Studio 设计器中。
@@ -247,7 +248,7 @@ public partial class MainForm : Form
         _searchRecursive.TextAlign = ContentAlignment.MiddleLeft;
         try
         {
-            _searchBox.PlaceholderText = "按文件名检索当前目录，支持 * 与 ? 通配符，例如 *.pdf";
+            _searchBox.PlaceholderText = "文件名搜索（非地址栏）：支持 * 与 ? 通配符，例如 *.pdf";
         }
         catch
         {
@@ -521,6 +522,12 @@ public partial class MainForm : Form
             else if (item is FavoriteItem f && f.IsDir) NewTab(f.Path);
         });
         _contextMenu.Items.Add(_openInNewTabMenuItem);
+        _openInExplorerMenuItem = new ToolStripMenuItem("用系统资源管理器打开", null, (_, _) =>
+        {
+            string p = SelectedPath();
+            if (!string.IsNullOrEmpty(p)) OpenInSystemExplorer(p);
+        });
+        _contextMenu.Items.Add(_openInExplorerMenuItem);
         _contextMenu.Items.Add(new ToolStripSeparator());
 
         _copyMenuItem = new ToolStripMenuItem("复制", null, (_, _) => CopySelected())
@@ -751,6 +758,7 @@ public partial class MainForm : Form
             _ => false
         };
         _openInNewTabMenuItem.Visible = isFolder;
+        _openInExplorerMenuItem.Visible = isFolder;
         _pasteMenuItem.Enabled = CanPaste();
     }
 
@@ -2198,6 +2206,24 @@ public partial class MainForm : Form
     {
         using var form = new PreviewForm(e.Path, e.Name);
         form.ShowDialog();
+    }
+
+    private static void OpenInSystemExplorer(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"")
+                {
+                    UseShellExecute = false
+                });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("打开资源管理器失败：" + ex.Message, "资源管理器",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private static void OpenExternal(string path)
