@@ -79,6 +79,95 @@ internal static class FileOperations
         return result;
     }
 
+    /// <summary>
+    /// 同目录拖放应移动而非复制：源项目的直接父目录就是目标目录。
+    /// 文件夹拖到自身上也视为同目录（不生成副本）。
+    /// </summary>
+    public static bool IsSameDirectoryDrop(IEnumerable<string> sources, string targetDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(targetDirectory) || !Directory.Exists(targetDirectory)) return false;
+        try
+        {
+            string target = FullDirectory(targetDirectory);
+            bool any = false;
+            foreach (string source in sources)
+            {
+                if (string.IsNullOrWhiteSpace(source)) continue;
+                any = true;
+                if (Directory.Exists(source) && string.Equals(target, FullDirectory(source),
+                    StringComparison.OrdinalIgnoreCase)) continue;
+                string parent = Path.GetDirectoryName(source.TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrEmpty(parent) ||
+                    !string.Equals(FullDirectory(parent), target, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return any;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 移动项目到目标目录。同目录的移动视为无操作；目标已有同名项目时报错，不覆盖。
+    /// </summary>
+    public static PasteResult Move(IEnumerable<string> sources, string targetDirectory)
+    {
+        var result = new PasteResult();
+        if (string.IsNullOrWhiteSpace(targetDirectory) || !Directory.Exists(targetDirectory))
+        {
+            result.Errors.Add("目标目录不存在或不可访问。");
+            return result;
+        }
+
+        foreach (string source in sources)
+        {
+            if (string.IsNullOrWhiteSpace(source)) continue;
+            try
+            {
+                if (!File.Exists(source) && !Directory.Exists(source))
+                    throw new FileNotFoundException("源项目不存在或不可访问。", source);
+                if (IsRootPath(source))
+                    throw new IOException("不能移动磁盘或共享根目录。");
+
+                bool isDir = Directory.Exists(source);
+                if (isDir && string.Equals(FullDirectory(targetDirectory), FullDirectory(source),
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    // 拖到文件夹自身：无操作。
+                    result.SuccessCount++;
+                    result.Destinations.Add(source);
+                    continue;
+                }
+
+                if (isDir && FullDirectory(targetDirectory).StartsWith(FullDirectory(source),
+                    StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("不能把文件夹移动到它自身或它的子目录中。");
+
+                string destination = Path.Combine(targetDirectory, SafeName(source));
+                if (string.Equals(Path.GetFullPath(destination), Path.GetFullPath(source),
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    result.SuccessCount++;
+                    result.Destinations.Add(source);
+                    continue;
+                }
+                if (File.Exists(destination) || Directory.Exists(destination))
+                    throw new IOException($"目标已存在名为“{SafeName(source)}”的项目。");
+
+                if (isDir) Directory.Move(source, destination);
+                else File.Move(source, destination);
+
+                result.SuccessCount++;
+                result.Destinations.Add(destination);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"{SafeName(source)}：{ex.Message}");
+            }
+        }
+        return result;
+    }
+
     /// <summary>判断文件拖放目标是否有效，并阻止把文件夹拖进自身或子目录。</summary>
     public static bool CanDropFilesOnDirectory(string targetDirectory, IEnumerable<string> sources)
     {

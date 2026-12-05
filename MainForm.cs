@@ -605,8 +605,10 @@ public partial class MainForm : Form
     private void TabDragEnter(object sender, DragEventArgs e)
     {
         if (!IsFileDrop(e) || _tabList.DropTargetTab is not TabInfo tab) return;
-        e.Effect = FileOperations.CanDropFilesOnDirectory(tab.Path, ReadDroppedPaths(e))
-            ? DragDropEffects.Copy : DragDropEffects.None;
+        var paths = ReadDroppedPaths(e);
+        e.Effect = FileOperations.CanDropFilesOnDirectory(tab.Path, paths)
+            ? (FileOperations.IsSameDirectoryDrop(paths, tab.Path) ? DragDropEffects.Move : DragDropEffects.Copy)
+            : DragDropEffects.None;
     }
 
     private void TabDragOver(object sender, DragEventArgs e)
@@ -614,9 +616,12 @@ public partial class MainForm : Form
         int index = _tabList.IndexFromPoint(_tabList.PointToClient(new Point(e.X, e.Y)));
         _tabList.DropTargetIndex = index;
         var tab = _tabList.DropTargetTab;
+        var paths = ReadDroppedPaths(e);
         bool canDrop = IsFileDrop(e) && tab != null &&
-            FileOperations.CanDropFilesOnDirectory(tab.Path, ReadDroppedPaths(e));
-        e.Effect = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
+            FileOperations.CanDropFilesOnDirectory(tab.Path, paths);
+        e.Effect = canDrop
+            ? (FileOperations.IsSameDirectoryDrop(paths, tab?.Path) ? DragDropEffects.Move : DragDropEffects.Copy)
+            : DragDropEffects.None;
     }
 
     private void TabDragLeave(object sender, EventArgs e)
@@ -655,9 +660,11 @@ public partial class MainForm : Form
             InvalidateDropFolder(previous);
             InvalidateDropFolder(index);
         }
+        var paths = ReadDroppedPaths(e);
         e.Effect = target.CanDrop && IsFileDrop(e) &&
-            FileOperations.CanDropFilesOnDirectory(target.Path, ReadDroppedPaths(e))
-            ? DragDropEffects.Copy : DragDropEffects.None;
+            FileOperations.CanDropFilesOnDirectory(target.Path, paths)
+            ? (FileOperations.IsSameDirectoryDrop(paths, target.Path) ? DragDropEffects.Move : DragDropEffects.Copy)
+            : DragDropEffects.None;
     }
 
     private void FilesDragLeave(object sender, EventArgs e)
@@ -729,11 +736,16 @@ public partial class MainForm : Form
     {
         string[] sources = paths.Where(p => !FileOperations.IsRootPath(p)).ToArray();
         if (sources.Length == 0) return;
+        // 同目录拖放是移动（不生成副本），跨目录仍按复制处理。
+        bool move = FileOperations.IsSameDirectoryDrop(sources, targetDirectory);
+        string action = move ? "移动" : "复制";
         UseWaitCursor = true;
-        _statusLeft.Text = $"正在拖放 {sources.Length} 个项目到 {targetDirectory}…";
+        _statusLeft.Text = $"正在{action} {sources.Length} 个项目到 {targetDirectory}…";
         try
         {
-            var result = await Task.Run(() => FileOperations.Paste(sources, targetDirectory));
+            var result = await Task.Run(() => move
+                ? FileOperations.Move(sources, targetDirectory)
+                : FileOperations.Paste(sources, targetDirectory));
             if (IsDisposed) return;
             bool stillThere = _tabs.Any(t => t.Id == tabId &&
                 string.Equals(t.Path, targetDirectory, StringComparison.OrdinalIgnoreCase));
@@ -743,14 +755,14 @@ public partial class MainForm : Form
                 LoadDirectory();
             }
             _statusLeft.Text = result.Errors.Count == 0
-                ? $"已拖放 {result.SuccessCount} 个项目"
-                : $"拖放完成：成功 {result.SuccessCount} 个，失败 {result.Errors.Count} 个";
-            ShowOperationErrors("拖放完成，但以下项目失败", result.Errors);
+                ? $"已{action} {result.SuccessCount} 个项目"
+                : $"{action}完成：成功 {result.SuccessCount} 个，失败 {result.Errors.Count} 个";
+            ShowOperationErrors($"{action}完成，但以下项目失败", result.Errors);
         }
         catch (Exception ex)
         {
             if (!IsDisposed)
-                MessageBox.Show(this, "拖放失败：\n" + ex.Message, "资源管理器",
+                MessageBox.Show(this, $"{action}失败：\n" + ex.Message, "资源管理器",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
