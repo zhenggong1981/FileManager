@@ -13,6 +13,9 @@ public sealed class TabListBox : ListBox
     private bool _hoverClose;
     private int _maxItemWidth;
     private int _dropTargetIndex = -1;
+    private Font _normalFont;
+    private Font _activeFont;
+    private Font _closeFont;
 
     public event EventHandler<string> CloseRequested;
     public event EventHandler<string> RenameRequested;
@@ -27,6 +30,36 @@ public sealed class TabListBox : ListBox
         BorderStyle = BorderStyle.None;
         IntegralHeight = false;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        UpdateFonts();
+    }
+
+    /// <summary>绘制时复用字体，避免每次鼠标移动重绘都创建新 Font。</summary>
+    private void UpdateFonts()
+    {
+        _normalFont?.Dispose();
+        _activeFont?.Dispose();
+        _closeFont?.Dispose();
+        _normalFont = new Font(Font.FontFamily, 9f);
+        _activeFont = new Font(Font.FontFamily, 9f, FontStyle.Bold);
+        _closeFont = new Font(Font.FontFamily, 12f);
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        UpdateFonts();
+        Invalidate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _normalFont?.Dispose();
+            _activeFont?.Dispose();
+            _closeFont?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     /// <summary>
@@ -49,8 +82,27 @@ public sealed class TabListBox : ListBox
 
     public void SetActive(string id)
     {
+        if (_activeId == id) return;
+        int previous = IndexOfId(_activeId);
         _activeId = id;
-        Invalidate();
+        InvalidateItem(previous);
+        InvalidateItem(IndexOfId(id));
+    }
+
+    private int IndexOfId(string id)
+    {
+        for (int i = 0; i < Items.Count; i++)
+            if (Items[i] is TabInfo tab && tab.Id == id) return i;
+        return -1;
+    }
+
+    /// <summary>只重绘一个标签，避免鼠标移动时整栏重绘造成闪烁。</summary>
+    private void InvalidateItem(int index)
+    {
+        if (index < 0 || index >= Items.Count) return;
+        var rect = GetItemRectangle(index);
+        rect.Inflate(0, 1);
+        Invalidate(rect);
     }
 
     /// <summary>拖放悬停的标签索引；-1 表示无目标。</summary>
@@ -63,8 +115,10 @@ public sealed class TabListBox : ListBox
         set
         {
             if (_dropTargetIndex == value) return;
+            int previous = _dropTargetIndex;
             _dropTargetIndex = value;
-            Invalidate();
+            InvalidateItem(previous);
+            InvalidateItem(value);
         }
     }
 
@@ -126,15 +180,11 @@ public sealed class TabListBox : ListBox
                 IconPainter.DrawFolder(e.Graphics, iconX, iconY, 18);
         }
 
-        var font = new Font(Font.FontFamily, 9f, active ? FontStyle.Bold : FontStyle.Regular);
-        using (font)
-        {
-            var textRect = new Rectangle(iconX + 26, content.Top + 2,
-                Math.Max(12, content.Width - 64), content.Height - 4);
-            TextRenderer.DrawText(e.Graphics, tab.DisplayName, font, textRect,
-                active ? Color.FromArgb(31, 41, 55) : Color.FromArgb(71, 85, 105),
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        }
+        var textRect = new Rectangle(iconX + 26, content.Top + 2,
+            Math.Max(12, content.Width - 64), content.Height - 4);
+        TextRenderer.DrawText(e.Graphics, tab.DisplayName, active ? _activeFont : _normalFont, textRect,
+            active ? Color.FromArgb(31, 41, 55) : Color.FromArgb(71, 85, 105),
+            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         if (active || hover)
         {
@@ -142,13 +192,9 @@ public sealed class TabListBox : ListBox
             bool closeHot = hover && _hoverClose;
             using var closeBrush = new SolidBrush(closeHot ? Color.FromArgb(229, 233, 240) : Color.Transparent);
             e.Graphics.FillRectangle(closeBrush, cr);
-            var closeFont = new Font(Font.FontFamily, 12f);
-            using (closeFont)
-            {
-                TextRenderer.DrawText(e.Graphics, "×", closeFont, cr,
-                    closeHot ? Color.FromArgb(55, 65, 81) : Color.FromArgb(154, 163, 178),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            }
+            TextRenderer.DrawText(e.Graphics, "×", _closeFont, cr,
+                closeHot ? Color.FromArgb(55, 65, 81) : Color.FromArgb(154, 163, 178),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
 
@@ -162,17 +208,20 @@ public sealed class TabListBox : ListBox
 
         if (index != _hoverIndex || close != _hoverClose)
         {
+            int previous = _hoverIndex;
             _hoverIndex = index;
             _hoverClose = close;
-            Invalidate();
+            InvalidateItem(previous);
+            InvalidateItem(index);
         }
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
+        int previous = _hoverIndex;
         _hoverIndex = -1;
         _hoverClose = false;
-        Invalidate();
+        InvalidateItem(previous);
         base.OnMouseLeave(e);
     }
 

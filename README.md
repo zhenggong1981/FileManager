@@ -159,7 +159,7 @@ FileManager/
 - 状态序列化：`System.Text.Json`
 - 系统图标：`SHGetFileInfo`
 - 文件搜索：后台任务 + `CancellationToken`
-- 拖放防闪烁：ListView 双缓冲 + 仅重绘悬停行
+- 防闪烁：ListView 双缓冲 + 仅重绘悬停行；标签栏局部重绘 + 字体缓存
 - 无第三方运行时依赖
 
 ## 许可证
