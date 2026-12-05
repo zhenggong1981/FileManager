@@ -139,6 +139,7 @@ public partial class MainForm : Form
 
         ApplyToolbarButtonStyle();
         ApplySearchBarStyle();
+        EnableFileListDoubleBuffering();
 
         _searchDebounce = new System.Windows.Forms.Timer { Interval = 350 };
         _searchDebounce.Tick += (_, _) =>
@@ -230,6 +231,24 @@ public partial class MainForm : Form
         _favoriteButton.Margin = new Padding(0, 1, 4, 1);
         _goButton.Image = Properties.Resources.icon_go_arrow;
         _favoriteButton.Image = Properties.Resources.RatingBar;
+    }
+
+    /// <summary>
+    /// ListView 的 DoubleBuffered 是受保护属性，设计器里没有该选项。
+    /// 运行时打开双缓冲，避免拖放/刷新时整表重绘产生闪烁。
+    /// </summary>
+    private void EnableFileListDoubleBuffering()
+    {
+        try
+        {
+            var prop = typeof(ListView).GetProperty("DoubleBuffered",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            prop?.SetValue(_files, true, null);
+        }
+        catch
+        {
+            // 运行时不支持时保持默认行为，不影响功能
+        }
     }
 
     /// <summary>
@@ -627,8 +646,15 @@ public partial class MainForm : Form
     private void UpdateFilesDropTarget(DragEventArgs e)
     {
         var target = GetFilesDropDirectory(e);
-        _dragOverFolderIndex = GetDropFolderIndex(e);
-        _files.Invalidate();
+        int index = GetDropFolderIndex(e);
+        // DragOver 每秒触发多次，只有悬停项变化时才重绘，且只重绘受影响的两行。
+        if (index != _dragOverFolderIndex)
+        {
+            int previous = _dragOverFolderIndex;
+            _dragOverFolderIndex = index;
+            InvalidateDropFolder(previous);
+            InvalidateDropFolder(index);
+        }
         e.Effect = target.CanDrop && IsFileDrop(e) &&
             FileOperations.CanDropFilesOnDirectory(target.Path, ReadDroppedPaths(e))
             ? DragDropEffects.Copy : DragDropEffects.None;
@@ -668,8 +694,17 @@ public partial class MainForm : Form
     private void ClearDragOverFolder()
     {
         if (_dragOverFolderIndex < 0) return;
+        int previous = _dragOverFolderIndex;
         _dragOverFolderIndex = -1;
-        _files.Invalidate();
+        InvalidateDropFolder(previous);
+    }
+
+    private void InvalidateDropFolder(int index)
+    {
+        if (index < 0 || index >= _files.Items.Count) return;
+        var rect = _files.GetItemRect(index);
+        rect.Inflate(2, 2);
+        _files.Invalidate(rect);
     }
 
     private static bool IsFileDrop(DragEventArgs e) => e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop);
